@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-theme-gruvbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Gruvbox palette for DeepSeek Harness (dark hard, with a matching light hard variant)",
+  "license": "GPL-3.0-or-later",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/contrast.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

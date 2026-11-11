@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-theme-gruvbox
+      name: '@local/dsh-theme-gruvbox'
