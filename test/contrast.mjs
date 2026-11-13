@@ -145,13 +145,14 @@ const TOKEN_SHEET = new Set([
   '--dsw-focus-ring-color',
 ]);
 
-/** Load the Client half and return the token pairs it registers. */
-function loadTokens() {
+/** Load the Client half and return the token pairs it registers for `value`. */
+function loadTokens(value = { preset: 'gruvbox', fontSize: 15, overridesDark: { '--dsw-alias-bg-base': '#010203' } }) {
   const source = readFileSync(join(here, '..', 'client.js'), 'utf8');
   let registered;
   const appended = [];
   const sandbox = {
     window: {
+      queryLocalFonts: undefined,
       __ModuleLoader__: {
         load(module) {
           registered = module;
@@ -159,6 +160,7 @@ function loadTokens() {
       },
     },
     document: {
+      getElementById() { return null; },
       createElement(tagName) {
         return {
           tagName,
@@ -190,22 +192,53 @@ function loadTokens() {
   }
 
   let tokens;
+  const sizes = [];
   plugin.apply({
     effect: (callback) => callback(),
+    configForms: { get: () => ({ getSnapshot: () => ({ value }), subscribe: () => () => {} }) },
+    slots: { inject: (_name, callback) => callback(), register: () => () => {} },
     theme: {
       overrideTokens(sourceName, overridden) {
         tokens = overridden;
         return () => {};
+      },
+      setFontSize(role, px) {
+        sizes.push([role, px]);
+      },
+      getTheme() {
+        return { fontSizes: { text: 14 } };
       },
     },
   });
 
   if (!tokens) throw new Error('apply() did not call ctx.theme.overrideTokens');
 
+  // Body size goes through the role API: setFontSize(role, px), role "text".
+  // Only when the plugin has an explicit value; otherwise DSH's own size stands.
+  const [size] = sizes;
+  if (value.fontSize && !size) throw new Error('apply() did not set the body text size');
+  if (size && size[0] !== 'text') throw new Error(`setFontSize role must be "text", got ${JSON.stringify(size[0])}`);
+  if (size && !(size[1] >= 10 && size[1] <= 22)) throw new Error(`body size out of range: ${size[1]}`);
+
   const styles = appended.filter((node) => node.tagName === 'style' && node.textContent.includes('::selection'));
-  if (styles.length === 0) throw new Error('apply() did not inject the ::selection stylesheet');
-  if (!styles[0].textContent.includes('body[data-ds-dark-theme] ::selection')) {
-    throw new Error('the ::selection stylesheet has no dark-scheme rule');
+  if (value.preset === 'gruvbox') {
+    if (styles.length === 0) throw new Error('apply() did not inject the ::selection stylesheet');
+    if (!styles[0].textContent.includes('body[data-ds-dark-theme] ::selection')) {
+      throw new Error('the ::selection stylesheet has no dark-scheme rule');
+    }
+  } else if (styles.length !== 0) {
+    throw new Error('the default preset must not color the text selection');
+  }
+
+  if (value.preset === 'default') {
+    if (Object.keys(tokens).length !== 0) throw new Error('the default preset must not emit Gruvbox token overrides');
+  } else {
+    if (tokens['--dsw-alias-bg-base']?.dark !== '#010203') {
+      throw new Error('a per-token dark override was not applied');
+    }
+    if (tokens['--dsw-alias-bg-base']?.light !== '#f9f5d7') {
+      throw new Error('the light base color was not taken from the palette');
+    }
   }
 
   return tokens;
@@ -263,6 +296,8 @@ function contrast(foreground, background) {
 }
 
 const tokens = loadTokens();
+// The stock preset must clear the override layer instead of leaking Gruvbox colors.
+loadTokens({ preset: 'default' });
 const problems = [];
 const namePattern = /^--[a-z0-9-]+$/;
 
