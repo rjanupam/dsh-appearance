@@ -22,7 +22,8 @@ is also needed after changing `index.js`; Client-half changes reload over HMR.
   both schemes.
 - **Fonts** — searchable list of the families installed on this machine, separate
   UI and code stacks, manual CSS stacks when you want to type one, and body text
-  size (10–22 px) through DSH's own size setting. The picker asks the browser for
+  size (10–22 px) through DSH's own size setting. Reset stops overriding it and puts
+  DSH's setting back to its 14 px default. The picker asks the browser for
   its own font list (Chromium's Local Font Access API) and only falls back to the
   DSH host's list when the browser will not share one, so a WSL host with a
   Windows browser lists fonts the browser can actually render.
@@ -39,7 +40,8 @@ is also needed after changing `index.js`; Client-half changes reload over HMR.
   swap or disable cannot leave the old palette behind.
 - **Sidebar** — the three sidebar preferences (most-recent chat order, compact
   sidebar, workspace name on each chat), plus the browser-style chat-switching
-  shortcuts. Compact mode folds the panel rows into one icon strip that shares the
+  shortcuts. In most-recent order, keep Ctrl held and press Tab repeatedly to walk
+  back through the chats; the order updates when you release Ctrl. Compact mode folds the panel rows into one icon strip that shares the
   session header's single row, hides the full-width New Session row in favor of a
   header icon, folds the footer into one line and puts a one-press Settings button
   beside the account chip.

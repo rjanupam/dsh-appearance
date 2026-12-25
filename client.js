@@ -278,6 +278,42 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * One Ctrl+Tab run through the recent chats: the order it started with and the chat it
+     * is on, or null. The recent list changes only when the run ends (the modifier is
+     * released); reordering on each press would bounce between the two latest chats.
+     * @type {{ ids: string[], at: string } | null}
+     */
+    let recentCycle = null;
+
+    /** End the run, if any, and record the chat it stopped on. */
+    function endRecentCycle() {
+      if (recentCycle === null) return;
+      const { at } = recentCycle;
+      recentCycle = null;
+      rememberSession(at);
+    }
+
+    /** Move the run by `delta` over the rows that still exist and return the row it lands on. */
+    function stepRecentCycle(ordered, delta) {
+      const byId = new Map(ordered.map((row) => [rowSessionId(row), row]));
+      if (recentCycle === null) {
+        const selected = ordered.find((row) => row.getAttribute('aria-selected') === 'true');
+        recentCycle = { ids: [...byId.keys()], at: selected === undefined ? '' : rowSessionId(selected) };
+      }
+      const ids = recentCycle.ids.filter((id) => byId.has(id));
+      if (ids.length === 0) return undefined;
+      const index = ids.indexOf(recentCycle.at);
+      const next = index < 0 ? (delta > 0 ? 0 : ids.length - 1) : (index + delta + ids.length) % ids.length;
+      recentCycle.at = ids[next];
+      return byId.get(ids[next]);
+    }
+
+    /** Release of the modifier a chat-switching shortcut was held with. */
+    function onSessionShortcutRelease(event) {
+      if (event.key === 'Control' || event.key === 'Meta') endRecentCycle();
+    }
+
+    /**
      * Read the order preference: true = most-recent use, false = sidebar order.
      * @returns the preference (default true).
      */
@@ -429,24 +465,31 @@ window.__ModuleLoader__.load({
      * @param event - keydown event.
      */
     function onSessionShortcut(event) {
-      if (event.defaultPrevented || event.isComposing === true) return;
       const modifier = event.ctrlKey === true || event.metaKey === true;
-      if (!modifier) return;
+      /* A release can be missed (focus in a frame): a key without the modifier, or a fresh
+         press of it, also ends the previous run. */
+      if (!modifier || ((event.key === 'Control' || event.key === 'Meta') && event.repeat !== true)) endRecentCycle();
+      if (!modifier || event.defaultPrevented || event.isComposing === true) return;
+      const switches = /^[0-9]$/.test(event.key)
+        || (event.altKey === true ? event.key === 'ArrowRight' || event.key === 'ArrowLeft' : event.key === 'Tab');
+      if (!switches) return;
       const rows = sidebarSessionRows();
       if (rows.length === 0) return;
       // Keep the recent list honest even when this shortcut was not the thing that changed
       // chats (pointer clicks, command palette, session creation).
-      for (const row of rows) {
+      for (const row of recentCycle === null ? rows : []) {
         if (row.getAttribute('aria-selected') === 'true') {
           rememberSession(rowSessionId(row));
           break;
         }
       }
-      const ordered = readRecentOrder() ? recentRows(rows) : rows;
+      const recent = readRecentOrder();
+      const ordered = recent ? recentRows(rows) : rows;
       if (ordered.length === 0) return;
       const selected = ordered.findIndex((row) => row.getAttribute('aria-selected') === 'true');
 
       const cycle = (delta) => {
+        if (recent) return stepRecentCycle(ordered, delta);
         const index = selected < 0 ? (delta > 0 ? 0 : ordered.length - 1) : (selected + delta + ordered.length) % ordered.length;
         return ordered[index];
       };
@@ -454,14 +497,15 @@ window.__ModuleLoader__.load({
       // Ctrl+<n>, while Ctrl+Tab is the one that follows recent use.
       const digitRow = (key) => {
         if (!/^[0-9]$/.test(key)) return undefined;
-        const position = key === '0' ? 10 : Number(key);
-        return rows[position - 1];
+        const row = rows[(key === '0' ? 10 : Number(key)) - 1];
+        if (row !== undefined) endRecentCycle();
+        return row;
       };
       const consume = (row) => {
         if (row === undefined) return;
         event.preventDefault();
         event.stopPropagation();
-        rememberSession(rowSessionId(row));
+        if (recentCycle === null) rememberSession(rowSessionId(row));
         activateRow(row);
       };
 
@@ -1863,7 +1907,14 @@ window.__ModuleLoader__.load({
       ctx.effect(() => {
         const handle = (event) => onSessionShortcut(event);
         window.addEventListener('keydown', handle, true);
-        return () => { window.removeEventListener('keydown', handle, true); };
+        window.addEventListener('keyup', onSessionShortcutRelease, true);
+        window.addEventListener('blur', endRecentCycle);
+        return () => {
+          window.removeEventListener('keydown', handle, true);
+          window.removeEventListener('keyup', onSessionShortcutRelease, true);
+          window.removeEventListener('blur', endRecentCycle);
+          endRecentCycle();
+        };
       }, 'appearance: session shortcuts');
 
       ctx.effect(() => {
@@ -1874,6 +1925,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(() => {
         const record = () => {
+          if (recentCycle !== null) return;
           for (const row of sidebarSessionRows()) {
             if (row.getAttribute('aria-selected') === 'true') {
               rememberSession(rowSessionId(row));
@@ -1927,6 +1979,71 @@ window.__ModuleLoader__.load({
         h(WorkspaceLabelSettingsRow, { t: sidebarText }));
     }
     //#endregion
+
+    /** DSH's shipped body text size (`DEFAULT_FONT_SIZE` in dsh-client-ui-theme). */
+    const DEFAULT_BODY_SIZE = 14;
+    /** Pause after the last change before an edited setting is saved. */
+    const DRAFT_DELAY_MS = 250;
+
+    /**
+     * Local value of a control that changes faster than the settings round trip. The form
+     * publishes a value only after the Host saved it, so a control bound straight to it
+     * drops keystrokes and writes the profile once per step.
+     * @param value - saved value, shown while nothing is being edited.
+     * @param commit - saves one value; may return the write's promise.
+     * @returns the value to show, the change handler and an immediate save.
+     */
+    function useDraft(value, commit) {
+      const [draft, setDraft] = React.useState(null);
+      const pending = React.useRef(null);
+      const latest = React.useRef(0);
+      const commitRef = React.useRef(commit);
+      commitRef.current = commit;
+      const flush = React.useCallback(() => {
+        const edit = pending.current;
+        if (edit === null) return;
+        pending.current = null;
+        window.clearTimeout(edit.timer);
+        /* Follow the saved value again, unless a newer edit took over meanwhile. */
+        const settle = () => { if (latest.current === edit.id) setDraft(null); };
+        Promise.resolve(commitRef.current(edit.value)).then(settle, settle);
+      }, []);
+      const change = React.useCallback((next) => {
+        if (pending.current !== null) window.clearTimeout(pending.current.timer);
+        latest.current += 1;
+        pending.current = { id: latest.current, value: next, timer: window.setTimeout(flush, DRAFT_DELAY_MS) };
+        setDraft({ value: next });
+      }, [flush]);
+      /* Closing the page saves the last edit instead of dropping it. */
+      React.useEffect(() => flush, [flush]);
+      return [draft === null ? value : draft.value, change, flush];
+    }
+
+    /** Text field for a CSS font stack. */
+    function StackInput({ value, placeholder, onCommit }) {
+      const [shown, change, flush] = useDraft(value || '', onCommit);
+      return h('input', { className: 'dshAppControl', value: shown, placeholder, onChange: e => change(e.target.value), onBlur: flush });
+    }
+
+    /** Color well for one token; the picker has no alpha, so the token's own alpha is kept. */
+    function TokenColorInput({ value, base, title, label, onCommit }) {
+      const [shown, change, flush] = useDraft(value || base, onCommit);
+      return h('input', { className: 'dshAppTokenInput', title, 'aria-label': label, type: 'color', value: shown.slice(0, 7), onChange: e => change(withAlphaOf(e.target.value, base)), onBlur: flush });
+    }
+
+    /** `#rrggbb` with the alpha digits of `base`, when it has any. */
+    function withAlphaOf(color, base) {
+      return /^#[0-9a-f]{8}$/i.test(base) ? color + base.slice(7) : color;
+    }
+
+    /** Body text size: the slider, its value and the way back to DSH's default. */
+    function BodySizeControl({ value, onCommit, onReset }) {
+      const [shown, change, flush] = useDraft(value, onCommit);
+      return h('div', { className: 'dshAppSize' },
+        h('input', { className: 'dshAppRange', type: 'range', min: 10, max: 22, value: shown, 'aria-label': 'Body text size', onChange: e => change(Math.min(22, Math.max(10, Number(e.target.value)))), onBlur: flush }),
+        h('span', null, `${shown}px`),
+        h('button', { type: 'button', className: 'dshAppGhost', onClick: () => { flush(); onReset(); } }, 'Reset'));
+    }
 
 return {
       name: 'dsh-appearance',
@@ -2013,7 +2130,7 @@ return {
               try {
                 ctx.theme.setFontSize('text', Math.min(22, Math.max(10, px)));
               } catch (error) {
-                console.warn('[dsh-theme-gruvbox] body size rejected', error);
+                console.warn('[dsh-appearance] body size rejected', error);
               }
             }
           }
@@ -2288,18 +2405,30 @@ return {
           const [search, setSearch] = React.useState('');
           const [open, setOpen] = React.useState('');
           React.useEffect(() => form.subscribe(() => setSnapshot(read())), []);
-          const set = (key, v) => {
+          const [, refresh] = React.useState(0);
+          /** Save one field; resolves to whether the Host accepted it. */
+          const set = async (key, v) => {
             try {
-              const write = form.set(key, v);
-              if (write && typeof write.catch === 'function') {
-                write.catch(error => console.warn('[dsh-appearance] write rejected', key, error));
-              }
+              return await form.set(key, v) !== false;
             } catch (error) {
               console.warn('[dsh-appearance] write rejected', key, error);
+              return false;
             }
           };
+          /** Save one token's color over the overrides as they are now, not as last rendered. */
+          const setOverride = (field, token, color) => set(field, { ...(read()[field] || {}), [token]: color });
+          /** Stop overriding the body size, then put DSH's own setting back to its default. */
+          const resetBodySize = async () => {
+            if (!await set('fontSize', 0)) return;
+            try {
+              ctx.theme.setFontSize('text', DEFAULT_BODY_SIZE);
+            } catch (error) {
+              console.warn('[dsh-appearance] body size rejected', error);
+            }
+            refresh(count => count + 1);
+          };
           const preset = snapshot.preset === 'default' ? 'default' : 'gruvbox';
-          const bodySize = Number(snapshot.fontSize) || nativeFontSize() || 14;
+          const bodySize = Number(snapshot.fontSize) || nativeFontSize() || DEFAULT_BODY_SIZE;
           const groups = { surfaces: 'Surface', labels: 'Labels', borders: 'Borders', interactive: 'Interactive and buttons', states: 'States and diffs', markdown: 'Markdown and code', misc: 'Elevation and scrollbars' };
           const groupFor = name => name.includes('label') || name.includes('link') || name.includes('brand') ? 'labels' : name.includes('border') ? 'borders' : name.includes('button') || name.includes('interactive') || name.includes('switch') || name.includes('focus') ? 'interactive' : name.includes('state') || name.includes('diff') ? 'states' : name.includes('markdown') ? 'markdown' : name.includes('toast') || name.includes('tooltip') || name.includes('scrollbar') ? 'misc' : 'surfaces';
           const keys = Object.keys(tokens).filter(k => k.includes(search.toLowerCase()));
@@ -2311,8 +2440,8 @@ return {
                 h('span', { className: 'dshAppTokenCount' }, String(rows.length))),
               open === group && h('div', { className: 'dshAppTokenRows' }, rows.map(k => h('div', { key: k, className: 'dshAppTokenRow' },
                 h('code', { className: 'dshAppTokenName' }, k),
-                h('input', { className: 'dshAppTokenInput', title: 'Light scheme', 'aria-label': `${k} light color`, type: 'color', value: snapshot.overridesLight?.[k] || tokens[k].light.slice(0, 7), onChange: e => set('overridesLight', { ...(snapshot.overridesLight || {}), [k]: e.target.value }) }),
-                h('input', { className: 'dshAppTokenInput', title: 'Dark scheme', 'aria-label': `${k} dark color`, type: 'color', value: snapshot.overridesDark?.[k] || tokens[k].dark.slice(0, 7), onChange: e => set('overridesDark', { ...(snapshot.overridesDark || {}), [k]: e.target.value }) }),
+                h(TokenColorInput, { title: 'Light scheme', label: `${k} light color`, value: snapshot.overridesLight?.[k], base: tokens[k].light, onCommit: v => setOverride('overridesLight', k, v) }),
+                h(TokenColorInput, { title: 'Dark scheme', label: `${k} dark color`, value: snapshot.overridesDark?.[k], base: tokens[k].dark, onCommit: v => setOverride('overridesDark', k, v) }),
                 h('button', { className: 'dshAppTokenReset', title: 'Reset this token', 'aria-label': `Reset ${k}`, onClick: () => { const a = { ...(snapshot.overridesLight || {}) }; const b = { ...(snapshot.overridesDark || {}) }; delete a[k]; delete b[k]; set('overridesLight', a); set('overridesDark', b); } }, '↺')))));
           };
           const presetOption = (id, name, desc, colors) => h('button', { key: id, type: 'button', className: `dshAppPreset${preset === id ? ' is-active' : ''}`, onClick: () => set('preset', id) },
@@ -2333,11 +2462,9 @@ return {
               h('details', { className: 'dshAppSubFold' },
                 h('summary', { className: 'dshAppSubFoldHead' }, 'Advanced font stacks'),
                 h('div', { className: 'dshAppSubFoldBody' },
-                  h('label', { className: 'dshAppField' }, h('span', null, 'UI stack'), h('input', { className: 'dshAppControl', value: snapshot.uiFont || '', placeholder: '"IBM Plex Sans", sans-serif', onChange: e => set('uiFont', e.target.value) })),
-                  h('label', { className: 'dshAppField' }, h('span', null, 'Code stack'), h('input', { className: 'dshAppControl', value: snapshot.codeFont || '', placeholder: '"Cascadia Code", monospace', onChange: e => set('codeFont', e.target.value) })))),
-              h(SettingsRow, { title: 'Body text size', description: `10–22 px · currently ${bodySize}px. Terminal sizing is unaffected.`, control: h('div', { className: 'dshAppSize' },
-                h('input', { className: 'dshAppRange', type: 'range', min: 10, max: 22, value: bodySize, onChange: e => set('fontSize', Math.min(22, Math.max(10, Number(e.target.value)))) }),
-                h('button', { className: 'dshAppGhost', onClick: () => set('fontSize', 0) }, 'Reset')) })),
+                  h('label', { className: 'dshAppField' }, h('span', null, 'UI stack'), h(StackInput, { value: snapshot.uiFont, placeholder: '"IBM Plex Sans", sans-serif', onCommit: v => set('uiFont', v) })),
+                  h('label', { className: 'dshAppField' }, h('span', null, 'Code stack'), h(StackInput, { value: snapshot.codeFont, placeholder: '"Cascadia Code", monospace', onCommit: v => set('codeFont', v) })))),
+              h(SettingsRow, { title: 'Body text size', description: '10–22 px. Terminal sizing is unaffected.', control: h(BodySizeControl, { value: bodySize, onCommit: v => set('fontSize', v), onReset: resetBodySize }) })),
             h('details', { className: 'dshAppSection dshAppFold' },
               h('summary', { className: 'dshAppSectionHead' },
                 h('div', { className: 'dshAppSectionText' },

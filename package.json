@@ -20,7 +20,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/contrast.mjs && node test/notify.mjs && node test/pins.mjs && node test/mobile-enter.mjs",
+    "test": "node test/contrast.mjs && node test/notify.mjs && node test/pins.mjs && node test/mobile-enter.mjs && node --test test/chat-switch.mjs test/settings.mjs",
     "verify": "node test/verify.mjs"
   },
   "engines": { "dsh": "^0.3.0-rc.2" },
