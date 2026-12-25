@@ -153,13 +153,24 @@ function loadTokens(value = { preset: 'gruvbox', fontSize: 15, overridesDark: { 
   const sandbox = {
     window: {
       queryLocalFonts: undefined,
+      addEventListener() {},
+      removeEventListener() {},
+      localStorage: { getItem() { return null; }, setItem() {} },
+      requestAnimationFrame() { return 0; },
+      cancelAnimationFrame() {},
       __ModuleLoader__: {
         load(module) {
           registered = module;
         },
       },
     },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout,
+    clearTimeout,
     document: {
+      body: {},
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
       getElementById() { return null; },
       createElement(tagName) {
         return {
@@ -182,7 +193,7 @@ function loadTokens(value = { preset: 'gruvbox', fontSize: 15, overridesDark: { 
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
 
   if (!registered) throw new Error('client.js did not call window.__ModuleLoader__.load');
-  if (registered.id !== '@local/dsh-theme-gruvbox') {
+  if (registered.id !== '@local/dsh-appearance') {
     throw new Error(`unexpected module id: ${registered.id}`);
   }
 
@@ -197,6 +208,7 @@ function loadTokens(value = { preset: 'gruvbox', fontSize: 15, overridesDark: { 
     effect: (callback) => callback(),
     configForms: { get: () => ({ getSnapshot: () => ({ value }), subscribe: () => () => {} }) },
     slots: { inject: (_name, callback) => callback(), register: () => () => {} },
+    locale: { bind: () => (key) => key, register: () => () => {} },
     theme: {
       overrideTokens(sourceName, overridden) {
         tokens = overridden;

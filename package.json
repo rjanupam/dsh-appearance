@@ -1,9 +1,12 @@
 {
-  "name": "@local/dsh-theme-gruvbox",
-  "version": "0.2.0",
+  "name": "@local/dsh-appearance",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
-  "description": "Appearance settings for DeepSeek Harness: Gruvbox palettes, system fonts, and per-token color overrides.",
+  "description": "Appearance settings for DeepSeek Harness: Gruvbox palettes, system fonts, per-token color overrides, browser notifications for finished runs and agent questions, persisted sidebar panel pins, and the sidebar tweaks (compact panel row merged into the session header, one-row footer with a one-press Settings button, New Session beside Add workspace, workspace names under chat titles, chat-switching shortcuts).",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0"
+  },
   "license": "MIT",
   "exports": {
     ".": "./index.js",
@@ -17,10 +20,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/contrast.mjs",
+    "test": "node test/contrast.mjs && node test/notify.mjs && node test/pins.mjs && node test/mobile-enter.mjs",
     "verify": "node test/verify.mjs"
   },
-  "engines": { "dsh": "^0.2.2-rc.1" },
+  "engines": { "dsh": "^0.3.0-rc.2" },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

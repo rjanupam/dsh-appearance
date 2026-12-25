@@ -16,7 +16,7 @@ try {
   Schema = loaded.default || loaded
 }
 
-export const name = '@local/dsh-theme-gruvbox'
+export const name = '@local/dsh-appearance'
 
 /**
  * User-editable fields. Volatile fields are the only ones a settings page may
@@ -43,24 +43,36 @@ function readField(value) {
 
 /**
  * Font families installed on this machine, for the Client half's picker.
- * Windows keeps them in one registry key; the value names carry a "(TrueType)"
- * style suffix that is stripped. Enumerated once per process.
+ * Windows keeps them in one registry key whose value names carry a
+ * "(TrueType)" style suffix that is stripped. Everywhere else fontconfig
+ * answers (`fc-list`; the first family of each face, so weight/style variants
+ * such as "IBM Plex Mono SmBld" do not flood the picker). Enumerated once per
+ * process.
  */
 let fontCache
 function installedFonts() {
   if (fontCache) return fontCache
-  if (process.platform !== 'win32') return (fontCache = [])
   try {
-    const output = execFileSync('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    })
-    const families = output
-      .split(/\r?\n/)
-      .map(line => line.match(/\s{2,}(.+?)\s+REG_/i)?.[1])
-      .filter(Boolean)
-      .map(entry => entry.replace(/\s*\([^)]*\)\s*$/, '').trim())
-      .filter(entry => entry && !/\.(ttf|otf|ttc|fon)$/i.test(entry))
+    const families =
+      process.platform === 'win32'
+        ? execFileSync('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'], {
+            encoding: 'utf8',
+            windowsHide: true,
+          })
+            .split(/\r?\n/)
+            .map(line => line.match(/\s{2,}(.+?)\s+REG_/i)?.[1])
+            .filter(Boolean)
+            .map(entry => entry.replace(/\s*\([^)]*\)\s*$/, '').trim())
+            .filter(entry => entry && !/\.(ttf|otf|ttc|fon)$/i.test(entry))
+        : execFileSync('fc-list', ['--format=%{family[0]}\n'], {
+            encoding: 'utf8',
+            timeout: 5_000,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore'],
+          })
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(Boolean)
     fontCache = [...new Set(families)].sort((left, right) => left.localeCompare(right))
     return fontCache
   } catch {
@@ -82,6 +94,6 @@ export function apply(ctx, config) {
     if (declarations.length) table.push({ kind: 'style', placement: 'head', text: 'html:root{' + declarations.join(';') + '}' })
 
     const fonts = installedFonts()
-    if (fonts.length) table.push({ kind: 'global', name: '__DSH_GRUVBOX_FONTS__', value: fonts })
+    if (fonts.length) table.push({ kind: 'global', name: '__DSH_APPEARANCE_FONTS__', value: fonts })
   }, { prepend: true })
 }
