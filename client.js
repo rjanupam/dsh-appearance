@@ -900,21 +900,74 @@ window.__ModuleLoader__.load({
       claude: '#D97757',
     };
 
+    /** Base harness labels; account routes share the base mark and add a colored dot. */
+    const PROVIDER_DISPLAY_NAMES = {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      opencode: 'OpenCode',
+      antigravity: 'Antigravity',
+    };
+    const ACCOUNT_DOT_COLORS = [
+      '#E5484D',
+      '#30A46C',
+      '#3E63DD',
+      '#F76B15',
+      '#8E4EC6',
+      '#D6409F',
+      '#0091FF',
+      '#F5D90A',
+    ];
+
+    /** Resolve an account route such as `codex-work` to the base harness provider. */
+    function providerBase(provider) {
+      const id = String(provider ?? '');
+      for (const base of Object.keys(PROVIDER_DISPLAY_NAMES)) {
+        if (id === base || id.startsWith(`${base}-`)) return base;
+      }
+      return id;
+    }
+
+    /** Stable dot color for one account route. */
+    function accountDotColor(provider) {
+      let hash = 0;
+      for (const character of String(provider ?? '')) {
+        hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+      }
+      return ACCOUNT_DOT_COLORS[hash % ACCOUNT_DOT_COLORS.length];
+    }
+
+    /** Human name for a provider id, including the account suffix. */
+    function providerDisplayName(provider) {
+      const id = String(provider ?? '');
+      const base = providerBase(id);
+      const baseName = PROVIDER_DISPLAY_NAMES[base];
+      if (id === base) return baseName ?? id;
+      if (baseName === undefined) return id;
+      return `${baseName} (${id.slice(base.length + 1)})`;
+    }
+
     /**
      * Build the badge markup for one provider.
      * @param provider - harness provider id.
      * @returns HTML for a 10px icon.
      */
     function providerBadgeMarkup(provider) {
-      if (provider === 'antigravity') {
-        return `<img src="${ANTIGRAVITY_ICON}" width="10" height="10" alt="" style="display:block" />`;
+      const base = providerBase(provider);
+      let icon;
+      if (base === 'antigravity') {
+        icon = `<img src="${ANTIGRAVITY_ICON}" width="10" height="10" alt="" style="display:block" />`;
+      } else {
+        const path = PROVIDER_PATHS[base];
+        if (path === undefined) {
+          icon = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l5 5-5 5"/><path d="M12 17h8"/></svg>';
+        } else {
+          const fill = PROVIDER_COLORS[base] ?? 'currentColor';
+          icon = `<svg viewBox="0 0 24 24" width="10" height="10" fill="${fill}" aria-hidden="true"><path d="${path}"/></svg>`;
+        }
       }
-      const path = PROVIDER_PATHS[provider];
-      if (path === undefined) {
-        return '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l5 5-5 5"/><path d="M12 17h8"/></svg>';
-      }
-      const fill = PROVIDER_COLORS[provider] ?? 'currentColor';
-      return `<svg viewBox="0 0 24 24" width="10" height="10" fill="${fill}" aria-hidden="true"><path d="${path}"/></svg>`;
+      if (provider === base) return icon;
+      const dot = `<span aria-hidden="true" style="display:inline-block;width:5px;height:5px;border-radius:50%;background:${accountDotColor(provider)};flex:none"></span>`;
+      return `<span style="display:inline-flex;align-items:center;gap:1px">${icon}${dot}</span>`;
     }
 
     /**
@@ -984,7 +1037,7 @@ window.__ModuleLoader__.load({
           const mark = document.createElement('span');
           mark.className = 'dshSwlBadge is-prior';
           mark.setAttribute('data-provider', prior);
-          mark.title = `Earlier in this chat: ${prior}`;
+          mark.title = `Earlier in this chat: ${providerDisplayName(prior)}`;
           mark.innerHTML = providerBadgeMarkup(prior);
           stack.append(mark);
         }
@@ -993,8 +1046,8 @@ window.__ModuleLoader__.load({
         badge.setAttribute('data-provider', provider);
         badge.title =
           chain.length > 1
-            ? `Active harness: ${provider} (this chat spanned ${String(chain.length)} harnesses)`
-            : provider;
+            ? `Active harness: ${providerDisplayName(provider)} (this chat spanned ${String(chain.length)} harnesses)`
+            : providerDisplayName(provider);
         badge.innerHTML = providerBadgeMarkup(provider);
         stack.append(badge);
         label.append(stack);
